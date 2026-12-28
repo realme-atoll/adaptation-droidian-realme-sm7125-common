@@ -1,0 +1,32 @@
+#!/usr/bin/make -f
+include /usr/share/dpkg/architecture.mk
+
+ifneq ($(DEB_BUILD_GNU_TYPE),$(DEB_HOST_GNU_TYPE))
+CROSS_MAKE_ARGS := CC=$(DEB_HOST_GNU_TYPE)-gcc PKG_CONFIG=$(DEB_HOST_GNU_TYPE)-pkg-config
+endif
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(MAKE) -C device-overlays/udfps/src $(CROSS_MAKE_ARGS)
+
+override_dh_auto_install:
+	mkdir -p debian/adaptation-droidian-realme-sm7125
+	cp -a sparse/. debian/adaptation-droidian-realme-sm7125/
+	$(MAKE) -C device-overlays/udfps/src install-cutout DESTDIR=$(CURDIR)/debian/adaptation-droidian-realme-sm7125
+	mkdir -p debian/adaptation-droidian-rmx2061
+	cp -a device-overlays/RMX2061/sparse/. debian/adaptation-droidian-rmx2061/
+	mkdir -p debian/adaptation-droidian-rmx2170
+	cp -a device-overlays/RMX2170/sparse/. debian/adaptation-droidian-rmx2170/
+	cp -a device-overlays/amoled/sparse/. debian/adaptation-droidian-rmx2170/
+	cp -a device-overlays/udfps/sparse/. debian/adaptation-droidian-rmx2170/
+	$(MAKE) -C device-overlays/udfps/src install DESTDIR=$(CURDIR)/debian/adaptation-droidian-rmx2170
+	mkdir -p debian/adaptation-droidian-rmx3081
+	cp -a device-overlays/RMX3081/sparse/. debian/adaptation-droidian-rmx3081/
+	cp -a device-overlays/amoled/sparse/. debian/adaptation-droidian-rmx3081/
+	cp -a device-overlays/udfps/sparse/. debian/adaptation-droidian-rmx3081/
+	$(MAKE) -C device-overlays/udfps/src install DESTDIR=$(CURDIR)/debian/adaptation-droidian-rmx3081
+
+override_dh_auto_clean:
+	$(MAKE) -C device-overlays/udfps/src clean

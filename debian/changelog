@@ -1,0 +1,6 @@
+adaptation-droidian-realme-sm7125 (1.3) trixie; urgency=medium
+
+  * Rename common package to adaptation-droidian-realme-sm7125.
+  * Fix flashlightd-sysfs-nodes, USB configfs/NCM, AMOLED cap, UDFPS, cutout watcher, patches, and build deps.
+
+ -- Nikhil Suryavanshi <noreply@local>  Sat, 02 Jan 2027 23:30:00 +0530

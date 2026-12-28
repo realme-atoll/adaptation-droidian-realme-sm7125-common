@@ -1,0 +1,55 @@
+Source: adaptation-droidian-realme-sm7125
+Section: misc
+Priority: optional
+Maintainer: Nikhil Suryavanshi <noreply@local>
+Build-Depends: debhelper-compat (= 13),
+               gcc,
+               libc6-dev,
+               libcairo2-dev,
+               libsystemd-dev,
+               libwayland-bin,
+               libwayland-dev,
+               make,
+               pkg-config,
+               wayland-protocols
+Standards-Version: 4.6.2
+
+Package: adaptation-droidian-realme-sm7125
+Architecture: arm64
+Depends: ${shlibs:Depends}, ${misc:Depends}, python3, iproute2
+Breaks: adaptation-droidian-realme-sm7125-common
+Replaces: adaptation-droidian-realme-sm7125-common
+Description: Common Droidian Halium 11 (API 30) adaptation for Realme SM7125
+ Shared hardware adaptation files (USB configfs/NCM, gbinder, oFono binder,
+ touch hwdb, CamX/RPMB/SD/LED udev rules, LXC/fpdata systemd drop-ins,
+ sm7125-cutoutd/watcher, and sm7125-subsys) for RMX2061, RMX2170, and RMX3081.
+
+Package: adaptation-droidian-rmx2061
+Architecture: arm64
+Depends: adaptation-droidian-realme-sm7125 (= ${binary:Version}), ${misc:Depends}
+Provides: adaptation-droidian
+Conflicts: adaptation-droidian
+Replaces: adaptation-droidian
+Description: Droidian Halium 11 (API 30) adaptation for Realme 6 Pro (RMX2061)
+ Installs RMX2061 dual-hole cutout geometry for Phosh/gmobile and pulls in
+ the shared SM7125 common adaptation (side-mounted capacitive fingerprint).
+
+Package: adaptation-droidian-rmx2170
+Architecture: arm64
+Depends: adaptation-droidian-realme-sm7125 (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}, libglib2.0-bin
+Provides: adaptation-droidian
+Conflicts: adaptation-droidian
+Replaces: adaptation-droidian
+Description: Droidian Halium 11 (API 30) adaptation for Realme 7 Pro (RMX2170)
+ Installs RMX2170 cutout geometry, AMOLED manual brightness cap helper,
+ optical UDFPS sensor parameters, and sm7125-udfpsd.
+
+Package: adaptation-droidian-rmx3081
+Architecture: arm64
+Depends: adaptation-droidian-realme-sm7125 (= ${binary:Version}), ${shlibs:Depends}, ${misc:Depends}, libglib2.0-bin
+Provides: adaptation-droidian
+Conflicts: adaptation-droidian
+Replaces: adaptation-droidian
+Description: Droidian Halium 11 (API 30) adaptation for Realme 8 Pro (RMX3081)
+ Installs RMX3081 cutout geometry, AMOLED manual brightness cap helper,
+ optical UDFPS sensor parameters, and sm7125-udfpsd.
