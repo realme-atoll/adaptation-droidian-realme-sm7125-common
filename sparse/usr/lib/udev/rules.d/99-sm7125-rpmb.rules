@@ -1,0 +1,3 @@
+# Keep UFS RPMB well-known LUN (W-LUN 0x44 -> SCSI LUN 49476) awake so
+# qseecomd/Gatekeeper/Goodix TA do not fail with EBUSY (-16).
+ACTION=="add", SUBSYSTEM=="scsi_generic", KERNELS=="*:49476", ATTR{device/power/control}="on"
