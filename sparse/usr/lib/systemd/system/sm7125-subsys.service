@@ -1,0 +1,12 @@
+[Unit]
+Description=SM7125 Qualcomm subsystem, Wi-Fi, camera, and fingerprint bring-up
+After=local-fs.target network-pre.target
+
+[Service]
+Type=simple
+Restart=on-failure
+RestartSec=3
+ExecStart=/usr/sbin/sm7125-subsys
+
+[Install]
+WantedBy=multi-user.target

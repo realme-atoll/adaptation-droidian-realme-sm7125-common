@@ -1,0 +1,110 @@
+#!/bin/sh
+# SM7125 Droidian (Halium 11 / API 30) subsystem, Wi-Fi, camera, and FP bring-up.
+
+ensure_main_route() {
+    ip rule show 2>/dev/null | grep -q "lookup main" || ip rule add from all lookup main pref 31000 2>/dev/null || true
+    ip -6 rule show 2>/dev/null | grep -q "lookup main" || ip -6 rule add from all lookup main pref 31000 2>/dev/null || true
+}
+
+ensure_waydroid_binder() {
+    # Expose isolated anbox-* binderfs nodes for user-installed Waydroid.
+    [ -d /dev/binderfs ] && grep -q ' /dev/binderfs ' /proc/mounts || return 0
+    for b in anbox-binder anbox-hwbinder anbox-vndbinder; do
+        if [ -e "/dev/binderfs/$b" ]; then
+            chmod 0666 "/dev/binderfs/$b" 2>/dev/null || true
+            [ -e "/dev/$b" ] || ln -sf "/dev/binderfs/$b" "/dev/$b" 2>/dev/null || true
+        fi
+    done
+}
+
+keep_rpmb_awake() {
+    for sg in /sys/class/scsi_generic/sg*; do
+        [ -e "$sg/device" ] || continue
+        case "$(readlink -f "$sg/device" 2>/dev/null)" in
+            *:49476)
+                [ -w "$sg/device/power/control" ] && echo on > "$sg/device/power/control" 2>/dev/null || true
+                ;;
+        esac
+    done
+}
+
+prepare_container() {
+    for _ in $(seq 1 60); do
+        if [ -x /usr/bin/lxc-info ] && /usr/bin/lxc-info -n android -s 2>/dev/null | grep -q RUNNING; then
+            break
+        fi
+        sleep 1
+    done
+
+    if ! ([ -x /usr/bin/lxc-info ] && /usr/bin/lxc-info -n android -s 2>/dev/null | grep -q RUNNING); then
+        return 0
+    fi
+
+    /usr/bin/lxc-attach -n android -- /system/bin/sh -c '
+        /system/bin/chmod 0666 /dev/ion /dev/kgsl-3d0 2>/dev/null || true
+        /system/bin/chown system:camera /dev/media* /dev/v4l-subdev* /dev/video[0-9]* 2>/dev/null || true
+        /system/bin/chmod 0660 /dev/media* /dev/v4l-subdev* /dev/video[0-9]* 2>/dev/null || true
+        if [ -e /dev/goodix_fp ]; then
+            /system/bin/chown system:system /dev/goodix_fp 2>/dev/null || true
+            /system/bin/chmod 0660 /dev/goodix_fp 2>/dev/null || true
+        fi
+        /system/bin/mkdir -p /data/system/users/0/fpdata /data/vendor_de/0/fpdata 2>/dev/null || true
+        /system/bin/chown system:system /data/system/users/0 /data/system/users/0/fpdata /data/vendor_de/0/fpdata 2>/dev/null || true
+        /system/bin/chmod 0700 /data/system/users/0 2>/dev/null || true
+        /system/bin/chmod 0771 /data/vendor_de /data/vendor_de/0 2>/dev/null || true
+        /system/bin/chmod 0770 /data/system/users/0/fpdata /data/vendor_de/0/fpdata 2>/dev/null || true
+        /system/bin/killall android.hardware.sensors@2.0-service.multihal android.hardware.camera.provider@2.4-service_64 2>/dev/null || true
+    ' || true
+}
+
+wait_cnss_and_boot_subsys() {
+    keep_rpmb_awake
+    svc_state=""
+    for _ in $(seq 1 30); do
+        if [ -x /usr/bin/lxc-attach ]; then
+            svc_state="$(/usr/bin/lxc-attach -n android -- /system/bin/getprop init.svc.cnss-daemon 2>/dev/null || true)"
+        elif command -v getprop >/dev/null 2>&1; then
+            svc_state="$(getprop init.svc.cnss-daemon 2>/dev/null || true)"
+        fi
+        if [ "$svc_state" = "running" ] && [ -e /dev/subsys_modem ]; then
+            break
+        fi
+        sleep 1
+    done
+
+    [ -w /sys/kernel/boot_adsp/boot ] && echo 1 > /sys/kernel/boot_adsp/boot 2>/dev/null || true
+    [ -w /sys/kernel/boot_cdsp/boot ] && echo 1 > /sys/kernel/boot_cdsp/boot 2>/dev/null || true
+    [ -w /sys/devices/virtual/npu/msm_npu/boot ] && echo 1 > /sys/devices/virtual/npu/msm_npu/boot 2>/dev/null || true
+}
+
+wait_wlan() {
+    for _ in $(seq 1 60); do
+        [ -e /sys/class/net/wlan0 ] && break
+        if [ -e /dev/wlan ] && [ -e /dev/ipa ] && dmesg 2>/dev/null | grep -q "icnss: WLAN FW is ready"; then
+            echo 1 > /dev/ipa 2>/dev/null || true
+            echo ON > /dev/wlan 2>/dev/null || true
+            sleep 2
+        fi
+        sleep 1
+    done
+}
+
+chmod 0666 /dev/ion /dev/kgsl-3d0 2>/dev/null || true
+if [ -w /sys/module/firmware_class/parameters/path ] && [ -d /android/vendor/firmware_mnt/image ]; then
+    printf '%s' "/android/vendor/firmware_mnt/image" > /sys/module/firmware_class/parameters/path 2>/dev/null || true
+fi
+
+ensure_main_route
+prepare_container
+ensure_waydroid_binder
+wait_cnss_and_boot_subsys
+
+# Hold /dev/subsys_modem open BEFORE waiting for WLAN FW so modem + WLAN PD boot.
+if [ -e /dev/subsys_modem ]; then
+    exec 3</dev/subsys_modem
+fi
+
+wait_wlan
+ensure_main_route
+
+exec sleep infinity
