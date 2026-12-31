@@ -1,0 +1,14 @@
+[Unit]
+Description=SM7125 display cutout protection Wayland overlay daemon
+ConditionPathExists=/usr/lib/droidian/device/sm7125-cutout.conf
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/sm7125-cutoutd
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

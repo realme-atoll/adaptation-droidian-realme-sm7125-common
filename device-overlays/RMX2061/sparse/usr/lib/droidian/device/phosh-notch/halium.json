@@ -1,0 +1,12 @@
+{
+  "name": "realme 6 Pro",
+  "x-res": 1080,
+  "y-res": 2400,
+  "corner-radii": [93, 93, 93, 93],
+  "cutouts": [
+    {
+      "name": "camera-pill",
+      "path": "M 0,0 L 0,108 L 253,108 L 253,0 Z"
+    }
+  ]
+}

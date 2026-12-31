@@ -1,0 +1,12 @@
+{
+  "name": "realme 7 Pro",
+  "x-res": 1080,
+  "y-res": 2400,
+  "corner-radii": [93, 93, 93, 93],
+  "cutouts": [
+    {
+      "name": "camera-hole",
+      "path": "M 72,72 a 32,32 0 1,0 64,0 a 32,32 0 1,0 -64,0 Z"
+    }
+  ]
+}
