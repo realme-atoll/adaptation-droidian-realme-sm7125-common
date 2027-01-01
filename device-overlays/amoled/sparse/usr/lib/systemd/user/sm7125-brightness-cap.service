@@ -1,0 +1,14 @@
+[Unit]
+Description=SM7125 AMOLED manual brightness cap
+ConditionPathExists=/sys/kernel/oppo_display/max_brightness
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/libexec/sm7125/sm7125-brightness-cap.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target
