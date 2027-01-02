@@ -1,0 +1,15 @@
+[Unit]
+Description=SM7125 optical UDFPS Wayland overlay daemon
+ConditionPathExists=/sys/kernel/oppo_display/dimlayer_hbm
+ConditionPathExists=/usr/lib/droidian/device/sm7125-udfps.conf
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/sm7125-udfpsd
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
