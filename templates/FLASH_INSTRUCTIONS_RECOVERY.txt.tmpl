@@ -1,0 +1,31 @@
+__OS_NAME__ - __DEVICE__ (Recovery)
+Bootable Halium __HALIUM_VERSION__ adaptation for Droidian (API __API_LEVEL__).
+NOTE: systempart= is stripped from boot.img cmdline per Droidian porting docs.
+
+Prerequisites:
+  - Unlocked bootloader and matching Android 11 firmware for __DEVICE__.
+  - Back up your data off the phone (Clean Flash erases internal storage).
+
+Clean Flash (from Android / Realme UI / Ubuntu Touch / Sailfish OS):
+  1. Boot into OrangeFox / TWRP recovery.
+  2. Back up files first. Wipe -> Format Data (type 'yes') to remove
+     encryption and old userdata, then set Data to EXT4 if needed. After
+     formatting, flash by ADB sideload or from an external SD card.
+  3. Flash this single recovery zip once.
+     The installer automatically clears all existing logical partitions inside super,
+     creates system, vendor, odm (plus dummy system_ext/product when space allows),
+     flashes boot, dtbo (if present), system, vendor, and odm, and installs the
+     bundled official rootfs to /data/rootfs.img.
+  4. Reboot to System.
+
+Troubleshooting (if rootfs.img fails to auto-resize on first boot):
+  In recovery terminal / adb shell:
+    e2fsck -fy /data/rootfs.img
+    resize2fs -f /data/rootfs.img 8G
+
+Dirty Flash / Update (existing Droidian install, keeps userdata & rootfs):
+  1. Boot into recovery.
+  2. Do NOT format Data. Flash this same recovery zip directly.
+     The installer updates boot and super but preserves the existing
+     /data/rootfs.img and all data inside it.
+  3. Reboot to System.

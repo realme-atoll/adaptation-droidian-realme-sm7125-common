@@ -1,0 +1,249 @@
+#!/sbin/sh
+OUTFD="$2"
+ZIPFILE="$3"
+
+ui_print() {
+    printf 'ui_print %s\nui_print\n' "$1" >> "/proc/self/fd/$OUTFD"
+}
+
+progress() {
+    printf 'set_progress %s\n' "$1" >> "/proc/self/fd/$OUTFD"
+}
+
+abort() {
+    ui_print "ERROR: $1"
+    exit 1
+}
+
+WORK=""
+STARTED=0
+cleanup() {
+    if [ "$STARTED" = 1 ]; then
+        ui_print "Incomplete flash. Stay in recovery."
+        ui_print "Retry or restore your backup."
+    fi
+    if [ -n "$WORK" ] && [ -d "$WORK" ]; then
+        rm -rf "$WORK"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+ui_print "========================================"
+ui_print "       RECOVERY INSTALLER"
+ui_print "OS      : __OS_NAME__"
+ui_print "Device  : __DEVICE__"
+ui_print "========================================"
+printf 'progress 1.0 0\n' >> "/proc/self/fd/$OUTFD"
+ui_print "- Checking device and free space..."
+
+for tool in unzip dd lptools simg2img od df awk tr getprop mktemp sync mount grep mkdir mv ln wc readlink sha256sum; do
+    command -v "$tool" >/dev/null 2>&1 || abort "Missing required recovery tool: $tool"
+done
+
+PRJ=$(cat /proc/oppoVersion/prjName 2>/dev/null | tr -d '\r\n ')
+[ -n "$PRJ" ] || PRJ=$(cat /proc/oplusVersion/prjName 2>/dev/null | tr -d '\r\n ')
+case "$PRJ" in
+    19721) DEVICE=RMX2061 ;;
+    206B1|206b1) DEVICE=RMX2170 ;;
+    20711) DEVICE=RMX3081 ;;
+    "") DEVICE=$(getprop ro.product.device) ;;
+    *) abort "Unrecognized Realme project ID" ;;
+esac
+[ "$DEVICE" = "__DEVICE__" ] || abort "Expected __DEVICE__, found ${DEVICE:-unknown device}"
+for prop in ro.boot.slot_suffix ro.boot.slot; do
+    [ -z "$(getprop "$prop" 2>/dev/null)" ] || abort "Expected an A-only device"
+done
+
+[ -e "/dev/block/by-name/boot" ] || abort "Missing /dev/block/by-name/boot"
+[ -e "/dev/block/by-name/super" ] || abort "Missing /dev/block/by-name/super (dynamic partitions required)"
+
+# A dirty update must leave the installed Debian rootfs, including user data,
+# byte-for-byte alone. Only a missing rootfs takes the clean-install path.
+mount /data >/dev/null 2>&1 || true
+grep -q ' /data ' /proc/mounts || abort "/data must be mounted and unlocked before installing"
+ROOTFS_DEST=/data/rootfs.img
+ROOTFS_PRESENT=0
+if [ -e "$ROOTFS_DEST" ] || [ -L "$ROOTFS_DEST" ]; then
+    [ -f "$ROOTFS_DEST" ] && [ ! -L "$ROOTFS_DEST" ] || abort "Unexpected /data/rootfs.img path; save it before retrying"
+    [ "$(od -An -tx1 -j1080 -N2 "$ROOTFS_DEST" 2>/dev/null | tr -d ' \n')" = 53ef ] ||
+        abort "Existing /data/rootfs.img is not a valid ext4 image; it was left unchanged"
+    ROOTFS_PRESENT=1
+fi
+
+# Pick a writable staging directory with enough free space for extracting one image at a time.
+MIN_KB=__MIN_KB__
+if [ "$ROOTFS_PRESENT" = 0 ]; then
+    awk '$2 == "/data" && $3 == "ext4" {ok=1} END {exit !ok}' /proc/mounts ||
+        abort "First install requires /data formatted as EXT4 (use Format Data / change FS to EXT4)"
+    for tool in e2fsck resize2fs; do
+        command -v "$tool" >/dev/null 2>&1 || abort "Missing required recovery tool for first install: $tool"
+    done
+    ROOTFS_FINAL_KB=8388608
+    ROOTFS_REQUIRED_KB=$((ROOTFS_FINAL_KB + MIN_KB + 65536))
+    AVAIL_KB=$(df -Pk /data | awk 'NR==2 {print $4}')
+    case "$AVAIL_KB" in ''|*[!0-9]*) abort "Cannot check free space on /data" ;; esac
+    [ "$AVAIL_KB" -ge "$ROOTFS_REQUIRED_KB" ] ||
+        abort "First install needs at least $((ROOTFS_REQUIRED_KB / 1024)) MB free on /data"
+    WORK=$(mktemp -d /data/.droidian-flash.XXXXXX) || abort "Cannot stage the new Droidian rootfs on /data"
+else
+    for cand in /tmp /data/local/tmp /cache /sdcard; do
+        mkdir -p "$cand" 2>/dev/null || continue
+        AVAIL_KB=$(df -Pk "$cand" 2>/dev/null | awk 'NR==2 {print $4}')
+        case "$AVAIL_KB" in
+            ''|*[!0-9]*) continue ;;
+        esac
+        if [ "$AVAIL_KB" -ge "$MIN_KB" ]; then
+            WORK=$(mktemp -d "$cand/.droidian-flash.XXXXXX") && break
+            WORK=""
+        fi
+    done
+    [ -n "$WORK" ] || abort "Need at least $((MIN_KB / 1024)) MB free in /tmp, /data/local/tmp, /cache, or /sdcard"
+fi
+progress 0.10
+ui_print "- Staging dir: $WORK"
+ui_print "- Unmounting partitions..."
+
+unzip -p "$ZIPFILE" SHA256SUMS > "$WORK/SHA256SUMS" || abort "Missing archive checksums (SHA256SUMS)"
+
+verify_entry_sum() {
+    entry="$1"
+    file="$2"
+    expected=$(awk -v path="$entry" '$2 == path {print $1}' "$WORK/SHA256SUMS")
+    [ -n "$expected" ] || abort "Missing checksum for $entry"
+    if [ -n "$file" ]; then
+        actual=$(sha256sum "$file") || abort "Cannot checksum $entry"
+    else
+        actual=$(unzip -p "$ZIPFILE" "$entry" | sha256sum) || abort "Cannot stream $entry"
+    fi
+    [ "${actual%% *}" = "$expected" ] || abort "Checksum mismatch for $entry"
+}
+
+if [ "$ROOTFS_PRESENT" = 0 ]; then
+    ui_print "- Preparing bundled Droidian rootfs (first install)..."
+    unzip -p "$ZIPFILE" data/rootfs.img > "$WORK/rootfs.img" || abort "Failed to extract bundled data/rootfs.img"
+    [ "$(wc -c < "$WORK/rootfs.img")" -eq __ROOTFS_SIZE__ ] || abort "Bundled rootfs image size is invalid"
+    verify_entry_sum "data/rootfs.img" "$WORK/rootfs.img"
+    [ "$(od -An -tx1 -j1080 -N2 "$WORK/rootfs.img" 2>/dev/null | tr -d ' \n')" = 53ef ] || abort "Bundled rootfs image is not ext4"
+    ui_print "- Checking and resizing new rootfs to 8 GiB..."
+    e2fsck -fy "$WORK/rootfs.img"
+    fsck_status=$?
+    case "$fsck_status" in 0|1|2|3) ;; *) abort "New rootfs filesystem check failed (status $fsck_status)" ;; esac
+    resize2fs -f "$WORK/rootfs.img" 8G || abort "Could not resize new rootfs to 8 GiB"
+    e2fsck -fy "$WORK/rootfs.img"
+    fsck_status=$?
+    case "$fsck_status" in 0|1|2|3) ;; *) abort "Resized rootfs filesystem check failed (status $fsck_status)" ;; esac
+    sync || abort "Could not sync the staged rootfs"
+else
+    ui_print "- Existing /data/rootfs.img found; preserving it and all Droidian user data."
+fi
+
+# Verify every packaged image before modifying super or boot.
+ui_print "- Verifying image checksums..."
+for entry in $(awk '$2 ~ /^images\// {print $2}' "$WORK/SHA256SUMS"); do
+    verify_entry_sum "$entry" ""
+done
+
+__SIZE_VARS__
+
+for mp in $(awk '$1 ~ "^/dev/block/(mapper/|dm-)" && $2 != "/data" && $2 != "/sdcard" {print $2}' /proc/mounts 2>/dev/null); do
+    umount "$mp" >/dev/null 2>&1 || umount -l "$mp" >/dev/null 2>&1 || true
+done
+
+if [ -n "__LOGICAL_PARTS__" ]; then
+    ui_print "- Clearing logical partitions in super..."
+    STARTED=1
+    if [ -d /dev/block/mapper ]; then
+        for d in /dev/block/mapper/*; do
+            n="$(basename "$d")"
+            case "$n" in
+                control|by-uuid|userdata|metadata|swap|super|'*') continue ;;
+            esac
+            lptools unmap "$n" >/dev/null 2>&1 || true
+            lptools remove "$n" >/dev/null 2>&1 || true
+        done
+    fi
+    for p in system system_ext product vendor odm vendor_dlkm odm_dlkm system_dlkm my_product my_engineering my_stock my_heytap my_company my_carrier my_region my_preload my_bigball my_manifest my_custom my_version; do
+        lptools unmap "$p" >/dev/null 2>&1 || true
+        lptools remove "$p" >/dev/null 2>&1 || true
+    done
+__CREATE_LOGICAL_BLOCK__
+fi
+
+mapper_path() {
+    target=$(readlink -f "/dev/block/mapper/$1") || abort "Cannot resolve $1"
+    [ -b "$target" ] && [ "$(cat "/sys/class/block/${target##*/}/dm/name")" = "$1" ] ||
+        abort "Unexpected mapping for $1"
+}
+
+flash_img() {
+    ARC="$1"
+    DEST="$2"
+    LABEL="$3"
+    case "$DEST" in
+        /dev/block/mapper/*)
+            mapper_path "${DEST##*/}"
+            DEST="$target"
+            ;;
+    esac
+    TMP_IMG="$WORK/$(basename "$ARC")"
+    rm -f "$TMP_IMG"
+    ui_print "- Extracting $LABEL.img..."
+    unzip -p "$ZIPFILE" "$ARC" > "$TMP_IMG" || abort "Failed to extract $ARC"
+    MAGIC=$(od -An -tx4 -N4 "$TMP_IMG" 2>/dev/null | tr -d ' \n')
+    if [ "$MAGIC" = "ed26ff3a" ]; then
+        ui_print "- Flashing sparse $LABEL -> $DEST..."
+        simg2img "$TMP_IMG" "$DEST" || abort "simg2img failed for $LABEL"
+    else
+        ui_print "- Flashing raw $LABEL -> $DEST..."
+        dd if="$TMP_IMG" of="$DEST" bs=4M conv=fsync || abort "dd failed for $LABEL"
+    fi
+    rm -f "$TMP_IMG"
+    sync || abort "Cannot sync $LABEL"
+}
+
+progress 0.20
+ui_print "- Installing the Droidian base..."
+__FLASH_LOGICAL_BLOCK__
+progress 0.80
+__FLASH_RAW_BLOCK__
+
+progress 0.90
+for part in system system_ext product vendor odm; do
+    if [ -e "/dev/block/mapper/$part" ] || lptools map "$part" >/dev/null 2>&1; then
+        continue
+    fi
+    FREE_BYTES=$(lptools free 2>/dev/null | awk '/^Free space:/ {print $3; exit}')
+    case "$FREE_BYTES" in
+        ''|*[!0-9]*) FREE_BYTES=0 ;;
+    esac
+    [ "$FREE_BYTES" -ge 16777216 ] || continue
+    ui_print "- Creating $part partition in super..."
+    if lptools create "$part" 16777216 >/dev/null 2>&1; then
+        [ -e "/dev/block/mapper/$part" ] || lptools map "$part" || abort "Cannot map $part"
+        if command -v mke2fs >/dev/null 2>&1 && [ -e "/dev/block/mapper/$part" ]; then
+            mke2fs -F -q -t ext4 -b 4096 -L "$part" "/dev/block/mapper/$part" >/dev/null 2>&1 || true
+        fi
+    fi
+done
+
+sync || abort "Cannot sync partition writes"
+if [ "$ROOTFS_PRESENT" = 0 ]; then
+    [ ! -e "$ROOTFS_DEST" ] && [ ! -L "$ROOTFS_DEST" ] || abort "Refusing to replace an existing /data/rootfs.img"
+    mv "$WORK/rootfs.img" "$ROOTFS_DEST" || abort "Could not install the new /data/rootfs.img"
+    ui_print "- New Droidian rootfs installed."
+else
+    ui_print "- Existing Droidian rootfs and userdata preserved."
+fi
+if [ ! -e /data/android-rootfs.img ] && [ ! -L /data/android-rootfs.img ]; then
+    ln -s /halium-system/var/lib/lxc/android/android-rootfs.img /data/android-rootfs.img || abort "Could not create Android rootfs link"
+fi
+sync || abort "Cannot sync rootfs installation"
+STARTED=0
+progress 1.0
+ui_print "========================================"
+ui_print " Droidian installation complete!"
+ui_print " Single ZIP recovery install finished."
+ui_print " New rootfs installed or existing rootfs preserved."
+ui_print "========================================"
+exit 0
